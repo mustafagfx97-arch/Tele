@@ -24,7 +24,7 @@ def service(s):
     s=replace_once(s,'requestRestart(resetAutomaticRoute = false)','requestRestart(resetAutomaticRoute = false, automatic = true)')
     s=replace_once(s,'requestRestart(resetAutomaticRoute = true)','requestRestart(resetAutomaticRoute = true, automatic = true)')
     s,n=re.subn(r'_serviceState\.value = ProxyServiceState\.([A-Z]+)\b',lambda m: 'setMonitoredState(ProxyServiceState.'+m[1]+(', automatic' if m[1]=='RESTARTING' else '')+')',s)
-    if n!=8: raise RuntimeError(f'Expected 8 service state assignments, got {n}')
+    if n!=9: raise RuntimeError(f'Expected 9 service state assignments, got {n}')
     s=replace_once(s,'if (currentNetwork == network) currentNetwork = null','''if (currentNetwork == network) {
                     currentNetwork = null
                     dev.minios.tgwsproxy.ui.screens.ConnectionMonitor.networkEvent(applicationContext, lost = true)
