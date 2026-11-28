@@ -1,0 +1,39 @@
+name: Build TeleBridge Eco APK
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'prepare.py'
+      - '.github/workflows/build.yml'
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: android-actions/setup-android@v3
+      - name: Prepare source
+        run: python3 prepare.py
+      - name: Install Android SDK
+        run: sdkmanager 'platforms;android-34' 'build-tools;34.0.0'
+      - name: Build personal test APK
+        working-directory: source
+        run: bash gradlew :app:assembleDebug --no-daemon
+      - name: Package APK and corresponding source
+        run: |
+          mkdir -p out
+          cp source/app/build/outputs/apk/debug/app-debug.apk out/TeleBridge-Eco-0.2-debug.apk
+          (cd out && sha256sum TeleBridge-Eco-0.2-debug.apk > SHA256SUMS.txt)
+          tar --exclude=.git --exclude=.gradle --exclude=build -czf out/TeleBridge-Eco-source.tar.gz -C source .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TeleBridge-Eco-0.2
+          path: out/
+          if-no-files-found: error
