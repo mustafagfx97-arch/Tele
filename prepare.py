@@ -22,14 +22,15 @@ def main():
     if SRC.exists(): sys.exit('source already exists; use a fresh folder.')
     run('git','clone','--depth','1','--branch',TAG,URL,str(SRC))
     rev=subprocess.check_output(['git','rev-parse','HEAD'],cwd=SRC,text=True).strip()
-    if not rev.startswith('41f4d4f'): sys.exit('Unexpected upstream revision.')
+    if rev != '41f4d4ff9a5f14c5ffbc5b9a4662099cd11c7738': sys.exit('Unexpected upstream revision.')
     patch('app/build.gradle.kts',[
         ('applicationId = "dev.minios.tgwsproxy"','applicationId = "org.telebridge.eco"\n        resourceConfigurations += listOf("en")'),
         ('versionName = "1.7.0"','versionName = "0.2.0"'),
         ('manifestPlaceholders["appLabel"] = "TG WS Proxy Dev"','manifestPlaceholders["appLabel"] = "TeleBridge Eco"'),
     ])
     patch('app/src/main/res/values/strings.xml',[
-        ('>TG WS Proxy</string>','>TeleBridge Eco</string>'),
+        ('name="app_name" translatable="false">TG WS Proxy</string>','name="app_name" translatable="false">TeleBridge Eco</string>'),
+        ('name="notification_title" translatable="false">TG WS Proxy</string>','name="notification_title" translatable="false">TeleBridge Eco</string>'),
         ('Starts the proxy automatically after Android finishes booting. Disabled by default.','Starts the proxy automatically after Android finishes booting. Turn this off to prevent boot startup.'),
         ('</resources>','    <string name="telebridge_updates_manual">Install future TeleBridge builds manually. Upstream updates are not installed by this app.</string>\n</resources>'),
     ])
