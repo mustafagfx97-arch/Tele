@@ -4,6 +4,7 @@ on:
     branches: [main]
     paths:
       - 'prepare.py'
+      - 'monitor/**'
       - '.github/workflows/build.yml'
   workflow_dispatch:
 permissions:
@@ -19,7 +20,9 @@ jobs:
           distribution: temurin
           java-version: '17'
       - name: Prepare source
-        run: python3 prepare.py
+        run: |
+          python3 prepare.py
+          python3 monitor/prepare_monitor.py
       - name: Verify preinstalled Android SDK
         run: |
           SDK="${ANDROID_HOME:-/usr/local/lib/android/sdk}"
@@ -35,11 +38,11 @@ jobs:
       - name: Package APK and corresponding source
         run: |
           mkdir -p out
-          cp source/app/build/outputs/apk/debug/app-debug.apk out/TeleBridge-Eco-0.2-debug.apk
-          (cd out && sha256sum TeleBridge-Eco-0.2-debug.apk > SHA256SUMS.txt)
+          cp source/app/build/outputs/apk/debug/app-debug.apk out/TeleBridge-Eco-0.3-debug.apk
+          (cd out && sha256sum TeleBridge-Eco-0.3-debug.apk > SHA256SUMS.txt)
           tar --exclude=.git --exclude=.gradle --exclude=build -czf out/TeleBridge-Eco-source.tar.gz -C source .
       - uses: actions/upload-artifact@v4
         with:
-          name: TeleBridge-Eco-0.2
+          name: TeleBridge-Eco-0.3
           path: out/
           if-no-files-found: error
