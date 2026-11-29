@@ -1,0 +1,111 @@
+name: Build TeleFlow ARM64
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: teleflow-build
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check personal Telegram API credentials
+        shell: pwsh
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          if ($env:TELEGRAM_API_ID -notmatch '^\d+$' -or $env:TELEGRAM_API_HASH -notmatch '^[0-9a-fA-F]{32}$') {
+            throw 'Add TELEGRAM_API_ID and TELEGRAM_API_HASH in repository Actions secrets (my.telegram.org).'
+          }
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.x'
+          cache: false
+      - uses: android-actions/setup-android@v3
+      - name: Install build dependencies
+        shell: pwsh
+        run: |
+          sdkmanager "platform-tools" "platforms;android-36" "build-tools;36.0.0" "ndk;27.2.12479018" "cmake;3.22.1"
+          if ($LASTEXITCODE -ne 0) { throw 'SDK installation failed' }
+          $tools = Join-Path $PWD '.tools'
+          New-Item -ItemType Directory -Path $tools -Force | Out-Null
+          $zip = Join-Path $tools 'gradle-8.2.1-bin.zip'
+          Invoke-WebRequest 'https://services.gradle.org/distributions/gradle-8.2.1-bin.zip' -OutFile $zip
+          Expand-Archive -Path $zip -DestinationPath $tools -Force
+          "TGWSP_CORE_GRADLE=$tools\gradle-8.2.1\bin\gradle.bat" >> $env:GITHUB_ENV
+      - name: Fetch pinned upstream and prepare embedded proxy
+        shell: pwsh
+        run: |
+          git config --global core.autocrlf false
+          git clone --depth 1 --branch v13.2.2-wsp.5 https://github.com/Regstar2/telegram-wsp.git wsp
+          if ($LASTEXITCODE -ne 0) { throw 'WSP checkout failed' }
+          Set-Location wsp
+          $u = Get-Content config/upstream.json -Raw | ConvertFrom-Json
+          $c = Get-Content config/core.json -Raw | ConvertFrom-Json
+          if ($u.pinnedCommit -ne '21f7d109da6ab3506c9e9577f98c6a38771ab335' -or $c.pinnedCommit -ne 'd288f6557eab5a621c9f63c34eb9d6fa72fcb4f9') { throw 'Unexpected upstream pins' }
+          ./scripts/prepare-integration.ps1
+      - name: Apply TeleFlow personal branding and update policy
+        shell: pwsh
+        run: |
+          Set-Location wsp
+          function Replace-Once($path, $old, $new) {
+            $s = Get-Content $path -Raw
+            if ([regex]::Matches($s,[regex]::Escape($old)).Count -ne 1) { throw "Unexpected patch anchor: $path" }
+            Set-Content -Path $path -Value ($s.Replace($old,$new)) -NoNewline -Encoding utf8
+          }
+          $t = '.work/telegram'
+          Replace-Once "$t/.tgwsproxy/branding/AndroidManifest_standalone.xml" 'android:label="Telegram-WSP"' 'android:label="TeleFlow"'
+          $g = "$t/TMessagesProj_AppStandalone/build.gradle"
+          $s = Get-Content $g -Raw
+          $p = [regex]::new('(?ms)(^        prototype \{.*?applicationIdSuffix )"\.web"')
+          if ($p.Matches($s).Count -ne 1) { throw 'Unexpected prototype package anchor' }
+          Set-Content $g ($p.Replace($s,'${1}".teleflow"',1)) -NoNewline -Encoding utf8
+          $b = "$t/TMessagesProj_AppStandalone/src/main/java/org/telegram/messenger/TgWsProxyBootstrap.java"
+          Replace-Once $b 'if (!manual && !prefs.getBoolean(KEY_UPDATE_ENABLED, true)) {' 'if (!prefs.getBoolean(KEY_UPDATE_ENABLED, false)) {'
+          $s = Get-Content "$t/TMessagesProj/src/main/java/org/telegram/messenger/TgWsProxyController.java" -Raw
+          if ($s -notmatch 'prefs.getBoolean\(KEY_ENABLED, true\)' -or $s -notmatch 'ROUTE_AUTO = "auto"') { throw 'Expected automatic embedded proxy defaults missing' }
+      - name: Build ARM64 APK
+        shell: pwsh
+        env:
+          TELEGRAM_API_ID: ${{ secrets.TELEGRAM_API_ID }}
+          TELEGRAM_API_HASH: ${{ secrets.TELEGRAM_API_HASH }}
+        run: |
+          Set-Location wsp
+          ./scripts/build-apk.ps1 -SkipPrepare
+          $apk = '.work/telegram/TMessagesProj_AppStandalone/build/outputs/apk/afat/prototype/app.apk'
+          $sdk = $env:ANDROID_HOME
+          if (-not $sdk) { $sdk = $env:ANDROID_SDK_ROOT }
+          $tools = Join-Path $sdk 'build-tools/36.0.0'
+          $badging = (& "$tools/aapt.exe" dump badging $apk) -join "`n"
+          if ($LASTEXITCODE -ne 0 -or $badging -notmatch "package: name='org\.telegram\.messenger\.teleflow'" -or $badging -notmatch "application-label:'TeleFlow'") { throw 'APK identity verification failed' }
+          & "$tools/apksigner.bat" verify --verbose $apk
+          if ($LASTEXITCODE -ne 0) { throw 'APK signature verification failed' }
+          New-Item -ItemType Directory -Path ../teleflow-out -Force | Out-Null
+          Copy-Item $apk ../teleflow-out/TeleFlow-0.1-arm64.apk
+          $hash = (Get-FileHash ../teleflow-out/TeleFlow-0.1-arm64.apk -Algorithm SHA256).Hash
+          "$hash  TeleFlow-0.1-arm64.apk" | Set-Content ../teleflow-out/SHA256.txt
+          git rev-parse HEAD | Set-Content ../teleflow-out/WSP-source-commit.txt
+          Copy-Item LICENSE ../teleflow-out/LICENSE-WSP.txt
+          Copy-Item NOTICE.md ../teleflow-out/NOTICE-WSP.md
+          git archive --format=zip -o ../teleflow-out/WSP-source-overlay.zip HEAD
+      - name: Include reproducible personal build recipe
+        shell: pwsh
+        run: |
+          Copy-Item .github/workflows/teleflow.yml teleflow-out/
+          Copy-Item TELEFLOW.md teleflow-out/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TeleFlow-0.1-ARM64
+          path: teleflow-out/
+          if-no-files-found: error
+          retention-days: 14
